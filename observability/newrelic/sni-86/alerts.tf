@@ -104,7 +104,7 @@ locals {
       description     = "Thiago. En Infraestructura y entrega cruzar la última muestra con los monitores públicos. Revisar estado de Azure y del agente. Recuperación: vuelve SystemSample."
       critical_policy = true
       query           = "SELECT count(*) FROM SystemSample WHERE environment = 'dev'"
-      expiration      = 300
+      expiration      = 180
     }
     swarm = {
       title           = "DEV - Colector Swarm sin muestras"
