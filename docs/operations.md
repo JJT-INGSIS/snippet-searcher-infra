@@ -85,6 +85,8 @@ Snippets usa `SnippetContentStorage`. El proveedor `local` usa un volumen y
 `asset` usa Asset Service con su backend persistente. Agregar el overlay de
 [Asset](../swarm/stack.asset.yaml) instala el runtime. Cambiar de proveedor
 con datos exige copiar y verificar referencias y contenido antes del corte.
+El [procedimiento de activación](asset-cutover.md) preserva referencias, genera
+backups y registra el proveedor en el release efectivo para los siguientes CD.
 Las pruebas `validate_asset_config.py` y `verify_asset_persistence.py` se
 ejecutan en un proyecto aislado.
 
