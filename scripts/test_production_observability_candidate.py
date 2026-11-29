@@ -57,6 +57,22 @@ class ProductionCandidate(unittest.TestCase):
         self.assertNotIn('license_key', json.dumps(agent))
         self.assertNotIn('ports', agent)
 
+    def test_redis_uses_its_private_network_read_only_disk_and_dedicated_secret(self):
+        self.config['redis'] = {'service': 'redis', 'host': 'redis', 'port': 6379,
+                                'username': 'nri_monitor', 'passwordFile': '/run/secrets/obs_redis_password'}
+        self.config['storage'].append({'kind': 'filesystem', 'service': 'redis-disk', 'path': '/observed/redis'})
+        result = candidate.bundle(self.config)
+        stack = result['collectorStack']
+        collector = stack['services']['collector']
+        self.assertEqual(set(collector['networks']), {'application', 'redis'})
+        self.assertEqual(stack['networks']['redis'], {'external': True, 'name': 'snippet-searcher-prod_redis_internal'})
+        self.assertIn('obs_redis_password', collector['secrets'])
+        self.assertNotIn('redis_password', collector['secrets'])
+        mount = next(x for x in collector['volumes'] if isinstance(x, dict) and x.get('source') == 'redis-disk')
+        self.assertTrue(mount['read_only'])
+        self.assertNotIn('obs_redis_password', json.dumps(result['agentCompose']))
+        self.assertIn('redis|storage-local', result['dispatch'])
+
     def test_topology_drift_is_rejected_instead_of_silently_collecting_another_environment(self):
         mutations = [
             lambda x: x.update(environment='dev'),

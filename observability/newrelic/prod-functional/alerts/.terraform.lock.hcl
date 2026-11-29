@@ -5,6 +5,7 @@ provider "registry.terraform.io/newrelic/newrelic" {
   version     = "3.75.4"
   constraints = "~> 3.75.3"
   hashes = [
+    "h1:4KKEcddnKgyDspJBiPSNmnB6Ax9fcVnQheIAZ78ma3o=",
     "h1:u3CK0DbYEjPUPfEWC/0ql1lqUIgPrq6lQ2TNBLDL/OQ=",
     "zh:10a4c0a40a8c9f7c8f0f15b479fb73221c99861cd87ccef9ad328cee593f401f",
     "zh:129bcaf96b3d876f08047cc6d889d99fb6fba67c7dd8a1ad5693fbf78b8f3705",

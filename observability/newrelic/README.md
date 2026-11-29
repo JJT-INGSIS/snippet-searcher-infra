@@ -9,7 +9,7 @@ evidencia operativa de DEV y PROD.
 | --- | --- |
 | [Este directorio](synthetics.tf) | Pings de UI/API de DEV y [alertas del chequeo funcional DEV](functional-dev.tf). |
 | [sni-86](sni-86/README.md) | Condiciones operativas DEV, tableros por ambiente y SLO DEV. |
-| [prod-functional/alerts](prod-functional/alerts/) | Condiciones y SLO del chequeo funcional PROD. Consultá su [procedimiento](prod-functional/README.md). |
+| [prod-functional/alerts](prod-functional/alerts/) | Chequeo funcional, SLO y condiciones operativas PROD, con avisos críticos y advertencias separados. Consultá su [procedimiento](prod-functional/README.md). |
 
 Los Pings públicos y políticas/workflows de PROD se verifican en la cuenta.
 Para cada raíz, guardá el estado y los planes en un lugar privado. Usá una

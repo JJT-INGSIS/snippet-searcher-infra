@@ -46,17 +46,29 @@ Un HTTP 200 de Event API sin `success=true` y receipt no se considera envío vá
 
 `alerts/` es una raíz Terraform independiente, como la raíz de monitoreo operativo de DEV:
 prepararla no introduce variables obligatorias ni recursos PROD en el plan DEV.
-Requiere `newrelic_account_id=8718557`, `prod_alert_policy_id=8369826` y el GUID
-verificado de `snippets-service (prod)`. La User API key va sólo en el entorno
+Requiere `newrelic_account_id=8718557`, `prod_alert_policy_id=8369826`, el GUID
+verificado de `snippets-service (prod)` y `team_email_destination_id` del
+destino de correo existente. La User API key va sólo en el entorno
 privado del operador; no es la clave de ingesta del agente.
 
 Antes de aplicar, importar recursos que ya existan y revisar el plan. Las
-condiciones previstas son fallo funcional y ausencia durante 13 horas, siguiendo
-DEV. Los SLO previstos conservan objetivos de DEV: API 99% / siete días y listado
+condiciones funcionales son fallo y ausencia durante 13 horas, siguiendo
+DEV. Los SLO conservan objetivos de DEV: API 99% / siete días y listado
 96% / siete días. El volumen mínimo se interpreta en los tableros (100/25), no
 como muestra suficiente por el solo hecho de tener un porcentaje.
 
-La UI de Service Levels exige Full y advierte cargos. No activar ese acceso ni
-aplicar el plan como si estuviera autorizado un costo no informado. Estos archivos
-preparan el resultado; no acreditan recursos SLO nativos ni resultados del chequeo.
-Verificá el estado operativo en la [guía de observabilidad](../../../docs/observability/README.md#evidencia-y-defensa).
+El chequeo, su timer y los dos SLO nativos ya están instalados. No volver a
+crearlos si se pierde el estado: importar primero los recursos existentes.
+No activar accesos pagos para operar esta configuración.
+
+`operational.tf` agrega las condiciones de outbox, consumidor, entregas sin ACK,
+trabajos sin progreso, errores del muestreador, espacio y ausencia de señales.
+El consumidor usa la política crítica existente, con correo y push. El resto
+usa `snippet-searcher-prod-warnings`, con correo al destino verificado del
+equipo y sin push. New Relic exige un canal por workflow; el destino y sus
+destinatarios se reutilizan mediante `team_email_destination_id`.
+Los umbrales sostenidos son de cinco minutos; la pérdida del collector tiene
+diez minutos de margen. La agregación e ingesta agregan demora a esos tiempos.
+
+Verificá el estado operativo y las limitaciones de las señales en la
+[guía de observabilidad](../../../docs/observability/README.md#evidencia-y-defensa).
