@@ -6,6 +6,7 @@ from pathlib import Path
 
 MARKER = Path('/etc/snippet-observability/dev/provisioned')
 ENTRYPOINT = Path(__file__).resolve().parent.parent / 'redis/entrypoint.sh'
+LEGACY_ENTRYPOINT_SHA256 = '09d73c6335824d258fd801c5a0d44bd5a09e33f7578821fd511c23ec543292e2'
 
 
 def installed(environment):
@@ -18,12 +19,14 @@ def installed(environment):
 
 def redis_configs(expected, container, docker_json):
     """Allow only the reviewed entrypoint substitution, never arbitrary drift."""
-    digest = hashlib.sha256(ENTRYPOINT.read_bytes()).hexdigest()
-    name = 'snippet-observability-dev-redis-entrypoint-' + digest[:12]
+    digests = (hashlib.sha256(ENTRYPOINT.read_bytes()).hexdigest(), LEGACY_ENTRYPOINT_SHA256)
+    approved = {'snippet-observability-dev-redis-entrypoint-' + digest[:12]: digest for digest in digests}
     entries = container.get('Configs', [])
-    replaced = [item for item in entries if item.get('ConfigName') == name]
+    replaced = [item for item in entries if item.get('ConfigName') in approved]
     if len(replaced) != 1 or replaced[0].get('File', {}).get('Name') != '/etc/redis/entrypoint.sh':
         raise ValueError('Redis no conserva el entrypoint de monitoreo revisado')
+    name = replaced[0]['ConfigName']
+    digest = approved[name]
     actual = docker_json('config', 'inspect', name)[0]
     content = base64.b64decode(actual['Spec']['Data'], validate=True)
     if hashlib.sha256(content).hexdigest() != digest:

@@ -52,6 +52,19 @@ def fixture():
 
 
 class MonitoringDeploymentTests(unittest.TestCase):
+    @patch.object(monitor, 'installed', return_value=True)
+    def test_legacy_reviewed_entrypoint_remains_valid_after_source_comment_cleanup(self, installed):
+        release, services, config, docker = fixture()
+        content = (monitor.ENTRYPOINT.parent.parent / 'tests/legacy/v0.6.8-redis-entrypoint.sh').read_bytes()
+        self.assertEqual(hashlib.sha256(content).hexdigest(), monitor.LEGACY_ENTRYPOINT_SHA256)
+        name = 'snippet-observability-dev-redis-entrypoint-' + monitor.LEGACY_ENTRYPOINT_SHA256[:12]
+        services['redis']['Spec']['TaskTemplate']['ContainerSpec']['Configs'][-1]['ConfigName'] = name
+        config['Spec']['Data'] = base64.b64encode(content).decode()
+        verify_effective(release, docker)
+        config['Spec']['Data'] = base64.b64encode(content + b'changed').decode()
+        with self.assertRaisesRegex(ValueError, 'Contenido del entrypoint'):
+            verify_effective(release, docker)
+
     @patch.object(monitor, 'installed', return_value=False)
     def test_prod_monitor_uses_registered_config_without_changing_the_service_secret_contract(self, installed):
         release, services, _config, docker = fixture()
