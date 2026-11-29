@@ -1,6 +1,7 @@
 import hashlib
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -96,22 +97,66 @@ class ProductionRuntimeTests(unittest.TestCase):
             (root / 'config.json').write_text(json.dumps(self.config))
             for name in ('collector.stack.json', 'integrations.json', 'dispatch.sh'):
                 (root / name).write_text('original')
+            def docker_result(*args, **kwargs):
+                if args[:2] == ('service', 'inspect'):
+                    return json.dumps([{'Spec': {'TaskTemplate': {'ContainerSpec': {
+                        'Configs': [{'ConfigName': 'snippet-searcher-prod_redis_entrypoint_v2'}]}}}}])
+                return ''
             with patch.object(runtime, 'STATE', root), patch.object(runtime, 'RUNTIME', root), \
                     patch.object(runtime, 'PRIVATE', private), \
                     patch.object(runtime, 'require_host', return_value=self.release_with_redis()), \
                     patch.object(runtime, 'healthy_container', return_value='redis-id'), \
                     patch('redis_runtime.verify_effective'), patch.object(runtime, 'validate_manifest'), \
                     patch.object(runtime, 'wait_for_update'), patch.object(runtime, 'verify', side_effect=OSError('probe')), \
-                    patch.object(runtime, 'docker', return_value='') as docker, self.assertRaises(OSError):
+                    patch.object(runtime, 'docker', side_effect=docker_result) as docker, self.assertRaises(OSError):
                 runtime.enable_redis(hashlib.sha256((root / 'release.json').read_bytes()).hexdigest())
             self.assertEqual(json.loads((root / 'config.json').read_text()), self.config)
             self.assertEqual((root / 'integrations.json').read_text(), 'original')
             self.assertEqual(json.loads((root / 'release.json').read_text()), self.release_with_redis())
             calls = [call.args for call in docker.call_args_list]
-            self.assertTrue(any('--config-add' in args and '--config-rm' in args for args in calls))
-            for args in calls:
+            updates = [args for args in calls if args[:2] == ('service', 'update')]
+            self.assertEqual(len(updates), 2)
+            self.assertEqual(updates[-1][updates[-1].index('--config-rm') + 1],
+                             'snippet-searcher-prod_redis_entrypoint_v2')
+            self.assertIn('source=snippet-searcher-prod_redis_entrypoint_v1,target=/etc/redis/entrypoint.sh,mode=0444',
+                          updates[-1])
+            self.assertTrue(all(args[-1] == 'snippet-searcher-prod_redis' for args in updates))
+
+    def test_redis_update_failure_before_applying_config_does_not_restore_an_unattached_config(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            private = root / 'private'
+            private.mkdir()
+            (private / 'provisioned').touch()
+            release = self.release_with_redis()
+            (root / 'release.json').write_text(json.dumps(release))
+            (root / 'config.json').write_text(json.dumps(self.config))
+            for name in ('collector.stack.json', 'integrations.json', 'dispatch.sh'):
+                (root / name).write_text('original')
+            original_config = release['infrastructure']['redis']['configs']['redis_entrypoint']['name']
+            failure = subprocess.CalledProcessError(1, ['docker', 'service', 'update'])
+            def docker(*args, **kwargs):
                 if args[:2] == ('service', 'update'):
-                    self.assertEqual(args[-1], 'snippet-searcher-prod_redis')
+                    raise failure
+                if args[:2] == ('service', 'inspect'):
+                    return json.dumps([{'Spec': {'TaskTemplate': {'ContainerSpec': {
+                        'Configs': [{'ConfigName': original_config}]}}}}])
+                return ''
+            with patch.object(runtime, 'STATE', root), patch.object(runtime, 'RUNTIME', root), \
+                    patch.object(runtime, 'PRIVATE', private), patch.object(runtime, 'require_host', return_value=release), \
+                    patch.object(runtime, 'healthy_container', return_value='redis-id'), \
+                    patch('redis_runtime.verify_effective'), patch.object(runtime, 'validate_manifest'), \
+                    patch.object(runtime, 'wait_for_update') as wait, \
+                    patch.object(runtime, 'docker', side_effect=docker) as command, \
+                    self.assertRaises(subprocess.CalledProcessError) as error:
+                runtime.enable_redis(hashlib.sha256((root / 'release.json').read_bytes()).hexdigest())
+            self.assertIs(error.exception, failure)
+            updates = [call.args for call in command.call_args_list if call.args[:2] == ('service', 'update')]
+            self.assertEqual(len(updates), 1)
+            wait.assert_not_called()
+            self.assertEqual(json.loads((root / 'config.json').read_text()), self.config)
+            self.assertEqual((root / 'integrations.json').read_text(), 'original')
+            self.assertEqual(json.loads((root / 'release.json').read_text()), release)
 
     def release_with_redis(self):
         return {'infrastructure': {'redis': {'configs': {'redis_entrypoint': {

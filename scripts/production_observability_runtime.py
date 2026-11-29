@@ -278,9 +278,11 @@ def enable_redis(expected_release):
         docker('stack', 'deploy', '--resolve-image', 'never', '-c', str(RUNTIME / 'collector.stack.json'),
                'snippet-observability-prod')
         if redis_changed:
-            docker('service', 'update', '--detach=true', '--config-rm', new_config,
-                   '--config-add', 'source=' + registered['name'] + ',target=/etc/redis/entrypoint.sh,mode=0444', STACK + 'redis')
-            wait_for_update('redis')
+            container = docker_json('service', 'inspect', STACK + 'redis')[0]['Spec']['TaskTemplate']['ContainerSpec']
+            if any(item['ConfigName'] == new_config for item in container.get('Configs', [])):
+                docker('service', 'update', '--detach=true', '--config-rm', new_config,
+                       '--config-add', 'source=' + registered['name'] + ',target=/etc/redis/entrypoint.sh,mode=0444', STACK + 'redis')
+                wait_for_update('redis')
         write_record(STATE / 'release.json', release)
         raise
     print('PASS Redis monitoring configured; verify new RedisSample events and functional recovery')
