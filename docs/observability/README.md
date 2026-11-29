@@ -52,6 +52,10 @@ puede significar un fallo de ingesta.
 Un stream que falla después de abrir con 2xx se diagnostica en APM y logs.
 Una fórmula en un tablero puede calcular el SLI aunque el SLO nativo
 correspondiente todavía no esté provisionado.
+Los dos SLO nativos de PROD están provisionados. Estos cocientes usan eventos:
+un período sin eventos no se convierte automáticamente en fallas del SLI.
+Los Pings y las alertas de ausencia cubren esa falta de disponibilidad o señal.
+Silenciar avisos por mantenimiento no cambia los datos ni sus porcentajes.
 
 ## Evidencia y defensa
 
@@ -68,8 +72,18 @@ correspondiente todavía no esté provisionado.
   abrió una alerta, produjo correo y push, recuperó la UI y cerró el incidente.
   [Incidente](https://aiops.service.newrelic.com/accounts/8718557/incidents/949a7fc6-c98c-4b52-8973-4e45b07fd703/redirect).
   En ese relevamiento el storage era local y Redis/Asset no estaban activos.
-  Quedaban por acreditar el chequeo autenticado y SLO nativo de PROD, la
-  pérdida independiente del colector y la falla SQL con réplica sana.
+  La revisión del 28/11 confirmó Redis, Asset y Azurite desplegados, con
+  `STORAGE_PROVIDER=local` todavía activo; desplegar Asset no cambia el
+  proveedor por sí solo. Ambos timers funcionales estaban habilitados y
+  entregaron nuevos `SUCCESS` al encender las VMs. Los dos SLO nativos de PROD
+  ya existían y se conservaron. La configuración operativa de PROD está en
+  [Terraform](../../observability/newrelic/prod-functional/alerts/operational.tf).
+  Se habilitó el usuario de monitoreo Redis con permisos `INFO` y `PING` y
+  se confirmó `RedisSample` de PROD junto con los eventos de trabajos, lag y
+  ACK. La revisión registrada del entrypoint conserva el contrato del CD y
+  la credencial de la aplicación. Redis se reemplazó para cargar esa config;
+  no se repitió un ensayo de caída de aplicación. La pérdida independiente del
+  colector y la falla SQL con réplica sana requieren ensayos separados.
 
 Antes de la defensa y después de promover, verificá el inventario real, los
 digests, datos recientes, checks de ambos ambientes y rutas de notificación.

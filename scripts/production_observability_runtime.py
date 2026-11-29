@@ -1,21 +1,24 @@
 """Explicit PROD stages. No DEV credential copying or application service updates."""
 
 import argparse
+from copy import deepcopy
 import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import platform
+import re
 import secrets
 import shutil
 import socket
 import subprocess
 import sys
+import time
 
 import install_observability_integrations as packages
 from production_observability_candidate import bundle, ROOT, REPO
-from stack_release import expected_images, validate_manifest
+from stack_release import expected_images, validate_manifest, write_record
 from start_log_forwarder_dev import agent_license, write_private
 
 RUNTIME = Path(ROOT)
@@ -52,7 +55,7 @@ def require_host():
     release = json.loads((STATE / 'release.json').read_text())
     validate_manifest(release)
     if release['environment'] != 'prod' or release.get('storage_provider', 'local') != 'local' \
-            or set(release.get('infrastructure', {})) != {'nginx'}:
+            or not set(release.get('infrastructure', {})) <= {'nginx', 'redis', 'asset-service', 'azurite'}:
         raise ValueError('PROD topology changed; review the candidate')
     for service in expected_images(release):
         healthy_container(service)
@@ -142,16 +145,20 @@ def metrics(value):
     return value.get('metrics', []) + [m for row in value.get('data', []) for m in row.get('metrics', [])]
 
 
-def verify():
+def verify(config=None):
     require_host()
+    config = config or json.loads((RUNTIME / 'config.json').read_text())
     ids = docker('ps', '--filter', 'label=com.docker.swarm.service.name=snippet-observability-prod_collector',
                  '--filter', 'status=running', '--format', '{{.ID}}').splitlines()
     if len(ids) != 1:
         raise ValueError('Require exactly one private PROD collector')
     results = {}
-    for name in ('snippets-db', 'permissions-db', 'storage-local', 'snippets-db-disk', 'permissions-db-disk'):
+    native = {row['service'] for row in config['postgres']}
+    if config['redis']:
+        native.add('redis')
+    for name in [*sorted(native), *[row['service'] for row in config['storage']]]:
         value = json.loads(docker('exec', ids[0], 'python3', '/opt/runtime/collect.py', name))
-        if name in ('snippets-db', 'permissions-db'):
+        if name in native:
             if not metrics(value):
                 raise ValueError('Native integration emitted no metrics: ' + name)
             results[name] = {'metricCount': len(metrics(value))}
@@ -161,6 +168,124 @@ def verify():
                 raise ValueError('Storage fixture/capacity failed: ' + name)
             results[name] = rows
     print(json.dumps({'environment': 'prod', 'collector': results, 'ingestionVerified': False}))
+
+
+def redis_monitor_entrypoint(password):
+    if not re.fullmatch('[a-f0-9]{64}', password):
+        raise ValueError('Require a random monitoring credential')
+    script = (REPO / 'redis/entrypoint.sh').read_text()
+    marker = 'chown -R redis:redis /run/redis'
+    if script.count(marker) != 1:
+        raise ValueError('Redis entrypoint changed; review before generating its config')
+    digest = hashlib.sha256(password.encode()).hexdigest()
+    acl = "printf 'user nri_monitor on #" + digest + " -@all +info +ping\\n' >> /run/redis/users.acl\n"
+    return script.replace(marker, acl + marker)
+
+
+def wait_for_update(service):
+    deadline = time.monotonic() + 180
+    while time.monotonic() < deadline:
+        state = docker('service', 'inspect', STACK + service, '--format', '{{.UpdateStatus.State}}')
+        if state == 'completed':
+            healthy_container(service)
+            return
+        if state.startswith('rollback') or state == 'paused':
+            raise ValueError('Service update failed: ' + service)
+        time.sleep(2)
+    raise ValueError('Service update did not converge: ' + service)
+
+
+def enable_redis(expected_release):
+    release = require_host()
+    if hashlib.sha256((STATE / 'release.json').read_bytes()).hexdigest() != expected_release:
+        raise ValueError('Confirmed release changed since operator review')
+    if 'redis' not in release.get('infrastructure', {}) or not (PRIVATE / 'provisioned').is_file():
+        raise ValueError('Requires active Redis and the existing PROD collector')
+    from redis_runtime import verify_effective
+    docker_json = lambda *args: json.loads(docker(*args))
+    verify_effective(release, docker_json)
+    config = json.loads((RUNTIME / 'config.json').read_text())
+    if config['redis'] is not None:
+        if config['version'] != 'prod-redis-monitor-v1':
+            raise ValueError('Unknown Redis collection; reconcile before retrying')
+        verify(config)
+        return
+    secret = 'obs_redis_password'
+    if (PRIVATE / secret).exists() or secret in docker('secret', 'ls', '--format', '{{.Name}}').splitlines():
+        raise ValueError('Monitoring credential already exists; reconcile partial state')
+    backup = PRIVATE / 'before-redis-monitor'
+    if backup.exists():
+        raise ValueError('Backup already exists; inspect the previous operation')
+    redis = healthy_container('redis')
+    user = docker('exec', redis, 'sh', '-c',
+                  'export REDISCLI_AUTH="$(cat /run/secrets/redis_password)"; redis-cli --raw ACL GETUSER nri_monitor')
+    if user:
+        raise ValueError('Redis monitoring user already exists; reconcile before changing its permissions')
+    registered = release['infrastructure']['redis']['configs']['redis_entrypoint']
+    if hashlib.sha256((REPO / 'redis/entrypoint.sh').read_bytes()).hexdigest() != registered['sha256']:
+        raise ValueError('Redis entrypoint differs from the reviewed source')
+    version = int(registered['name'].rsplit('_v', 1)[1]) + 1
+    name = 'snippet-searcher-prod_redis_entrypoint_v' + str(version)
+    if name in docker('config', 'ls', '--format', '{{.Name}}').splitlines():
+        raise ValueError('Redis config revision already exists; inspect before retrying')
+    password = secrets.token_hex(32)
+    script = redis_monitor_entrypoint(password)
+    updated = deepcopy(release)
+    updated['infrastructure']['redis']['configs']['redis_entrypoint'] = {
+        'name': name, 'sha256': hashlib.sha256(script.encode()).hexdigest()}
+    validate_manifest(updated)
+    config['redis'] = {'service': 'redis', 'host': 'redis', 'port': 6379,
+                       'username': 'nri_monitor', 'passwordFile': '/run/secrets/' + secret}
+    config['storage'].append({'kind': 'filesystem', 'service': 'redis-disk', 'path': '/observed/redis'})
+    config['version'] = 'prod-redis-monitor-v1'
+    candidate = bundle(config)
+    files = {'config.json': json.dumps(config, indent=2) + '\n',
+             'collector.stack.json': json.dumps(candidate['collectorStack'], indent=2) + '\n',
+             'integrations.json': json.dumps(candidate['integrations'], indent=2) + '\n',
+             'dispatch.sh': candidate['dispatch']}
+    backup.mkdir(mode=0o700)
+    for name in files:
+        write_private(backup / name, (RUNTIME / name).read_text())
+    write_private(backup / 'release.json', (STATE / 'release.json').read_text())
+    new_config = updated['infrastructure']['redis']['configs']['redis_entrypoint']['name']
+    redis_changed = False
+    try:
+        write_private(PRIVATE / secret, password)
+        docker('secret', 'create', secret, '-', data=password)
+        docker('config', 'create', new_config, '-', data=script)
+        redis_changed = True
+        docker('service', 'update', '--detach=true', '--config-rm', registered['name'],
+               '--config-add', 'source=' + new_config + ',target=/etc/redis/entrypoint.sh,mode=0444', STACK + 'redis')
+        wait_for_update('redis')
+        for name, text in files.items():
+            write_shared(RUNTIME / name, text)
+        docker('stack', 'deploy', '--resolve-image', 'never', '-c', str(RUNTIME / 'collector.stack.json'),
+               'snippet-observability-prod')
+        deadline = time.monotonic() + 90
+        while True:
+            try:
+                verify(config)
+                break
+            except (ValueError, subprocess.SubprocessError):
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(2)
+        verify_effective(updated, docker_json)
+        write_record(STATE / 'release.json', updated)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        for name in files:
+            write_shared(RUNTIME / name, (backup / name).read_text())
+        docker('stack', 'deploy', '--resolve-image', 'never', '-c', str(RUNTIME / 'collector.stack.json'),
+               'snippet-observability-prod')
+        if redis_changed:
+            container = docker_json('service', 'inspect', STACK + 'redis')[0]['Spec']['TaskTemplate']['ContainerSpec']
+            if any(item['ConfigName'] == new_config for item in container.get('Configs', [])):
+                docker('service', 'update', '--detach=true', '--config-rm', new_config,
+                       '--config-add', 'source=' + registered['name'] + ',target=/etc/redis/entrypoint.sh,mode=0444', STACK + 'redis')
+                wait_for_update('redis')
+        write_record(STATE / 'release.json', release)
+        raise
+    print('PASS Redis monitoring configured; verify new RedisSample events and functional recovery')
 
 
 def start():
@@ -184,16 +309,18 @@ def start():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('phase', choices=('stage', 'provision', 'verify', 'start'))
+    parser.add_argument('phase', choices=('stage', 'provision', 'verify', 'start', 'enable-redis'))
     parser.add_argument('--expected-release', help='SHA-256 of the operator-reviewed confirmed release')
     args = parser.parse_args()
-    if args.phase == 'provision' and (not args.expected_release or len(args.expected_release) != 64):
-        parser.error('Provision requires --expected-release SHA-256')
+    if args.phase in ('provision', 'enable-redis') and (not args.expected_release or not re.fullmatch('[a-f0-9]{64}', args.expected_release)):
+        parser.error('This phase requires --expected-release SHA-256')
     require_host()
     with (STATE / 'deploy.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if args.phase == 'provision':
             provision(args.expected_release)
+        elif args.phase == 'enable-redis':
+            enable_redis(args.expected_release)
         else:
             {'stage': stage, 'verify': verify, 'start': start}[args.phase]()
 

@@ -3,7 +3,7 @@
 SELECT count(*), latest(timestamp)
 FROM SystemSample, SnippetSwarmSample, SnippetStorageSample,
   PostgresqlInstanceSample, PostgresqlDatabaseSample, PgCustomQuerySample,
-  Transaction, Span, Log
+  RedisSample, SnippetBackgroundSample, SnippetFunctionalCheck, Transaction, Span, Log
 WHERE environment = 'prod' OR label.environment = 'prod' OR appName LIKE '%(prod)%'
 FACET eventType() SINCE 20 minutes ago LIMIT MAX
 
