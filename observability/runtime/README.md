@@ -36,6 +36,13 @@ fijan en [el lock del runtime](images.lock.json) y
    Conservá el estado parcial protegido si
    falla una etapa y conciliá antes de repetir. Las claves de ingesta se entregan
    por stdin y se guardan fuera del repositorio.
+   Para agregar Redis al colector existente, `enable-redis --expected-release
+   SHA256` verifica el release bajo su lock y conserva un respaldo privado.
+   Registra una revisión del entrypoint con el hash de una credencial aleatoria
+   y permisos `INFO`/`PING`; la contraseña queda solamente en el secreto del
+   colector. No cambia el secreto de aplicación ni exige actualizar el CD.
+   Swarm reemplaza la tarea Redis para cargar la config. Si falla, se restaura
+   la config anterior; inspeccionar el respaldo antes de reintentar.
 4. Comprobá muestras nuevas y consumo del ambiente en New Relic. Si se retira
    instrumentación, actuá sobre su contenedor y stack exclusivos. Conservá
    datos, redes externas y secretos todavía montados. [Diagnóstico](../../docs/observability/README.md#diagnóstico-de-alertas).

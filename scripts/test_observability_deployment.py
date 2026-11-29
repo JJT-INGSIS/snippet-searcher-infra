@@ -52,6 +52,24 @@ def fixture():
 
 
 class MonitoringDeploymentTests(unittest.TestCase):
+    @patch.object(monitor, 'installed', return_value=False)
+    def test_prod_monitor_uses_registered_config_without_changing_the_service_secret_contract(self, installed):
+        release, services, _config, docker = fixture()
+        release['environment'] = 'prod'
+        configs = release['infrastructure']['redis']['configs']
+        for key, value in configs.items():
+            value['name'] = 'snippet-searcher-prod_' + key + '_v1'
+        configs['redis_entrypoint']['name'] = 'snippet-searcher-prod_redis_entrypoint_v2'
+        container = services['redis']['Spec']['TaskTemplate']['ContainerSpec']
+        container['Configs'] = [{'ConfigName': row['name']} for row in configs.values()]
+        container['Secrets'] = [{'SecretName': 'redis_password', 'File': {'Name': 'redis_password'}}]
+        def prod_docker(*args):
+            return docker(*[arg.replace('snippet-searcher-prod_', 'snippet-searcher-dev_') for arg in args])
+        verify_effective(release, prod_docker)
+        container['Secrets'].append({'SecretName': 'obs_redis_password', 'File': {'Name': 'obs_redis_password'}})
+        with self.assertRaises(ValueError):
+            verify_effective(release, prod_docker)
+
     def test_marker_is_explicit_dev_only_and_unknown_revision_fails(self):
         with tempfile.TemporaryDirectory() as folder:
             marker = Path(folder) / 'provisioned'
