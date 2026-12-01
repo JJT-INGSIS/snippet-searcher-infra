@@ -15,10 +15,10 @@ flowchart LR
     S --> PG[(PostgreSQL Snippets)]
     P --> PP[(PostgreSQL Permissions)]
     S --> ST[SnippetContentStorage]
-    S <-->|Streams: outbox y consumidor| R[(Redis)]
-    PS -.->|Estado y resultados de operaciones durables| R
-    UI -.->|Login con PKCE| AUTH["Auth0 (externo)"]
-    S -.->|JWKS y Management API| AUTH
+    S <--> R[(Redis)]
+    PS -.-> R
+    UI -.-> AUTH["Auth0 (externo)"]
+    S -.-> AUTH
 ```
 
 Auth0 es una dependencia externa. La UI inicia el login y Snippets consulta
