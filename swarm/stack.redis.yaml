@@ -29,7 +29,7 @@ services:
       replicas: 1
       resources:
         limits:
-          memory: 384M
+          memory: 512M
           cpus: "0.50"
         reservations:
           memory: 64M
