@@ -40,7 +40,45 @@ evidencia, reejecutá los jobs fallidos autorizados y conservá el digest. PROD
 requiere un recibo DEV verificado. Preservá la metadata de Actions y el artefacto
 de GHCR que usa la selección histórica.
 
-## Cambios al stack
+## CD de Infra
+
+El workflow de Infra despliega a DEV tras un push a `dev` y valida antes de
+desplegar. PROD requiere un merge de `dev` a `main` y un job de deploy DEV
+exitoso con los mismos archivos desplegables. Para reintentar un despliegue
+después de encender una VM, reejecutá el workflow o usá Run workflow en la rama
+del ambiente. Un push sólo de documentación no lanza el deploy.
+
+Configurá los GitHub Environments `dev` y `prod` del **repo de Infra** con
+protección de ramas, variables `SSH_HOST`, `SSH_USER`, `SSH_PORT` y secretos
+`SSH_PRIVATE_KEY` y `SSH_KNOWN_HOSTS`. El usuario debe tener el mismo acceso
+no interactivo a Docker/Swarm que necesita el procedimiento de bootstrap.
+Habilitá primero `INFRA_CD_ENABLED=true` y después, una vez validado DEV,
+`PROD_INFRA_CD_ENABLED=true`. Ambas son variables del repositorio.
+
+El CD actualiza las plantillas y configs de NGINX mediante el despliegue
+acotado. Admite cambios de límites y reservas de CPU y memoria del stack base.
+Aplica los recursos con una actualización del servicio
+existente y verifica que preserve imagen, configs, secretos, red, montajes y
+réplicas. Guarda el cambio en un diario y restaura los recursos previos si no
+puede confirmar la actualización. También instala o actualiza los stacks auxiliares declarados en
+`swarm/{dev,prod}-deploy.json`. Cada entrada asocia un nombre lógico con un
+archivo Compose en formato JSON bajo `swarm/managed/`. Usá imágenes por digest
+y servicios sin volúmenes, secretos ni puertos publicados. Los stacks tienen
+su propio namespace, por lo que pueden sumar servicios sin alterar el
+inventario del CD de las apps. El mismo lock de la VM protege ambos despliegues.
+
+Si un stack auxiliar falla, se reaplica su definición anterior y se quitan los
+servicios incorporados por la operación fallida. El job queda en rojo. La
+eliminación intencional de servicios y stacks requiere un procedimiento
+explícito. Antes de habilitar cambios de límites de Redis con
+`INFRA_REDIS_LIMITS_ENABLED=true`, promové a los callers la versión del CD
+compartido que verifica los límites confirmados de `release.json`.
+El pipeline bloquea los límites nuevos hasta que se habilite esa variable.
+Los overlays protegidos y los archivos de configuración internos de Redis
+conservan su procedimiento específico, igual que Azure, Terraform, secretos
+y migraciones de datos.
+
+## Cambios al stack con procedimiento manual
 
 [Swarm](../swarm/) combina un stack base con overlays de UI, ingress/TLS, Asset,
 Redis, procesamiento, APM y observabilidad. La presencia de un overlay en Git

@@ -301,6 +301,8 @@ def main():
     remote_log(state, operation_id(request), owner)
     with deployment_lock(state):
         try:
+            if (state / 'core-resources-pending.json').exists():
+                raise RuntimeError('Infra tiene una operación de recursos pendiente; reintentar primero su CD')
             receipt = deploy_locked(state, request, Swarm(request['environment']),
                                     lambda value: require_authorized_head(api, value),
                                     lambda value: require_verified_image(api, value))
