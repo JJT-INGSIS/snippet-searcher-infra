@@ -60,6 +60,9 @@ def render_release(release):
                 resource.pop('name', None)
     for name, image in expected_images(release).items():
         data['services'][name]['image'] = image
+    if release.get('core_resources') or infrastructure(release).get('redis', {}).get('limits'):
+        from core_resources import apply_confirmed_resources
+        apply_confirmed_resources(data, release)
     if 'nginx' in components:
         for name in SERVICES:
             data['services'][name].pop('ports', None)

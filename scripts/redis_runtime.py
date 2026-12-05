@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 REDIS_IMAGE = 'redis:7.4.7-alpine@sha256:02f2cc4882f8bf87c79a220ac958f58c700bdec0dfb9b9ea61b62fb0e8f1bfcf'
+DEFAULT_LIMITS = {'MemoryBytes': 384 * 1024 * 1024, 'NanoCPUs': 500_000_000}
 REDIS_FILES = {'redis_configuration': 'redis/redis.conf',
                'redis_entrypoint': 'redis/entrypoint.sh', 'redis_healthcheck': 'redis/healthcheck.sh'}
 
@@ -16,9 +17,22 @@ def specification(environment, version=1):
         for key, file in REDIS_FILES.items()}}
 
 
+def validate_limits(limits):
+    if not isinstance(limits, dict) or limits.keys() != DEFAULT_LIMITS.keys() or any(
+        type(limits[key]) is not int or limits[key] < minimum for key, minimum in DEFAULT_LIMITS.items()
+    ):
+        raise ValueError('Redis requiere límites explícitos con al menos 384 MiB y 0.5 CPU')
+    return limits
+
+
+def expected_limits(release):
+    return validate_limits(release['infrastructure']['redis'].get('limits', DEFAULT_LIMITS))
+
+
 def validate(spec, environment):
-    if set(spec) != {'image', 'configs'} or spec.get('image') != REDIS_IMAGE:
+    if set(spec) - {'image', 'configs', 'limits'} or spec.get('image') != REDIS_IMAGE:
         raise ValueError('Redis requiere imagen/configuración revisada')
+    validate_limits(spec.get('limits', DEFAULT_LIMITS))
     configs = spec.get('configs')
     if not isinstance(configs, dict) or set(configs) != set(REDIS_FILES):
         raise ValueError('Redis requiere todas las configs inmutables')
@@ -71,10 +85,10 @@ def verify_effective(release, docker_json, application=None):
         require_aliases(stack, docker_json)
     if secrets != expected_secrets or len(container.get('Secrets', [])) != len(expected_secrets):
         raise ValueError('Redis no usa el secreto por archivo')
-    if spec['TaskTemplate'].get('Resources', {}).get('Limits', {}).get('MemoryBytes') != 384 * 1024 * 1024:
-        raise ValueError('Redis no conserva el límite de memoria')
-    if spec['TaskTemplate']['Resources']['Limits'].get('NanoCPUs') != 500000000:
-        raise ValueError('Redis no conserva el límite de CPU')
+    actual_limits = spec['TaskTemplate'].get('Resources', {}).get('Limits', {})
+    for key, value in expected_limits(release).items():
+        if actual_limits.get(key) != value:
+            raise ValueError(f'Redis no conserva el límite confirmado de {key}')
     if container.get('Healthcheck', {}).get('Test') != ['CMD', 'sh', '/etc/redis/healthcheck.sh']:
         raise ValueError('Redis no conserva el healthcheck autenticado')
     networks = spec['TaskTemplate'].get('Networks', [])

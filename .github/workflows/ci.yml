@@ -70,6 +70,7 @@ jobs:
           sh -n redis/healthcheck.sh
           sh -n redis/cli.sh
           python3 -B scripts/validate_redis.py
+          python3 -B scripts/deploy_infra.py check
 
       - name: Test HTTP verification, evidence and deployment recovery
         run: python3 -B -m unittest discover -s scripts -p 'test_*.py' -v
@@ -88,3 +89,67 @@ jobs:
 
       - name: Verify real NGINX HTTPS, HTTP redirect, ACME webroot and certificate reload
         run: python3 -B scripts/verify_https.py
+
+      - name: Verify adding services to a managed stack in isolated Swarm
+        run: |
+          docker swarm init
+          trap 'docker swarm leave --force' EXIT
+          export INFRA_TEST_IMAGE="$(PYTHONPATH=scripts python3 -B -c 'from validate_nginx_config import NGINX_IMAGE; print(NGINX_IMAGE)')"
+          docker pull "$INFRA_TEST_IMAGE"
+          TEST_INFRA_SWARM=true python3 -B -m unittest discover -s scripts -p test_infra_cd.py -v
+
+  infra-changes:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    outputs:
+      deploy: ${{ steps.scope.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Determine whether this revision needs deployment
+        id: scope
+        env:
+          PREVIOUS: ${{ github.event.before }}
+        run: |
+          deploy="$(python3 -B scripts/infra_cd.py changed "$PREVIOUS" "$GITHUB_SHA")"
+          echo "deploy=$deploy" >> "$GITHUB_OUTPUT"
+
+  deploy-infrastructure:
+    name: Deploy and verify infrastructure
+    needs: [validate, auth0-contract, infra-changes]
+    if: >-
+      needs.infra-changes.outputs.deploy == 'true' &&
+      vars.INFRA_CD_ENABLED == 'true' &&
+      (github.ref == 'refs/heads/dev' ||
+       (github.ref == 'refs/heads/main' && vars.PROD_INFRA_CD_ENABLED == 'true'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: ${{ github.ref == 'refs/heads/main' && 'prod' || 'dev' }}
+    concurrency:
+      group: infra-deploy-${{ github.ref_name }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: docker/setup-compose-action@v2
+        with:
+          version: v5.1.1
+      - name: Apply and verify through SSH
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ github.ref == 'refs/heads/main' && 'prod' || 'dev' }}
+          SSH_HOST: ${{ vars.SSH_HOST }}
+          SSH_USER: ${{ vars.SSH_USER }}
+          SSH_PORT: ${{ vars.SSH_PORT }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+          INFRA_REDIS_LIMITS_ENABLED: ${{ vars.INFRA_REDIS_LIMITS_ENABLED }}
+        run: python3 -B scripts/infra_cd.py deploy "$TARGET" "$GITHUB_SHA"

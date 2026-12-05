@@ -11,7 +11,7 @@ import tempfile
 
 from github_cd import operation_id, validate_request
 
-BUNDLE_SCRIPTS = ('deploy_service.py', 'github_cd.py', 'stack_release.py', 'wait_for_stack.py',
+BUNDLE_SCRIPTS = ('deploy_service.py', 'github_cd.py', 'stack_release.py', 'wait_for_stack.py', 'core_resources.py',
                   'verify_stack.py', 'internal_http.py', 'smoke_tests.py', 'bootstrap_swarm.py',
                   'stack_runtime.py', 'rollout_checks.py', 'validate_asset_config.py', 'asset_probe.py',
                   'validate_nginx_config.py', 'redis_runtime.py', 'redis_cd.py', 'redis_preflight.py',

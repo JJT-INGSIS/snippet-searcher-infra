@@ -53,6 +53,19 @@ def fixture():
 
 class MonitoringDeploymentTests(unittest.TestCase):
     @patch.object(monitor, 'installed', return_value=True)
+    def test_new_confirmed_limits_are_verified_with_dev_monitoring(self, installed):
+        release, services, _, docker = fixture()
+        limits = {'MemoryBytes': 512 * 1024**2, 'NanoCPUs': 750_000_000}
+        services['redis']['Spec']['TaskTemplate']['Resources']['Limits'] = limits
+        with self.assertRaisesRegex(ValueError, 'límite confirmado'):
+            verify_effective(release, docker)
+        release['infrastructure']['redis']['limits'] = limits
+        verify_effective(release, docker)
+        services['redis']['Spec']['TaskTemplate']['ContainerSpec']['Secrets'].pop()
+        with self.assertRaisesRegex(ValueError, 'secreto'):
+            verify_effective(release, docker)
+
+    @patch.object(monitor, 'installed', return_value=True)
     def test_legacy_reviewed_entrypoint_remains_valid_after_source_comment_cleanup(self, installed):
         release, services, config, docker = fixture()
         content = (monitor.ENTRYPOINT.parent.parent / 'tests/legacy/v0.6.8-redis-entrypoint.sh').read_bytes()
